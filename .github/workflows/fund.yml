@@ -5,6 +5,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+
+# Mismo grupo que app.yml: nunca publican a la vez
+concurrency:
+  group: datos-brujula
+  cancel-in-progress: false
 jobs:
   fund:
     runs-on: ubuntu-latest
@@ -26,4 +31,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/fund.json data/check.json data/claims_check.json
           git diff --staged --quiet || git commit -m "Actualizar fund.json, check.json y claims_check.json"
-          for i in 1 2 3; do git pull --rebase --autostash -q && git push && break; echo "reintento $i"; sleep 15; done
+          ok=0
+          for i in 1 2 3; do git pull --rebase --autostash -q && git push && { ok=1; break; }; echo "reintento $i"; sleep 15; done
+          # Sin esto, si los 3 intentos fallan el paso sale en verde y nadie se entera
+          [ "$ok" = 1 ] || { echo "NO SE PUDO PUBLICAR tras 3 intentos"; exit 1; }

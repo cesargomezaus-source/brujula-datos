@@ -1,0 +1,87 @@
+name: vigia
+# Alarma de datos viejos (10 dic 2026).
+#
+# fund.yml y app.yml pueden dejar de publicar sin que nadie lo note: GitHub
+# retrasa o salta corridas, Yahoo deja de responder, el build sale corto y se
+# queda con el de ayer. Este vigia mira la fecha "asof" de cada archivo de data/
+# y, si alguno tiene mas de 48 horas:
+#   1. abre un issue "Alarma: datos viejos" (GitHub avisa por correo al dueno)
+#   2. sale en rojo
+# Cuando los datos vuelven a estar frescos, cierra el issue solo.
+#
+# Limite: si GitHub dejara de correr TODOS los workflows del repositorio,
+# este vigia tambien se pararia. Cubre que los bots fallen o se atasquen,
+# no que GitHub los apague a todos.
+
+on:
+  schedule:
+    - cron: '17 12 * * *'   # una vez al dia, lejos de fund (20:00) y app (20:30)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  vigia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TITULO: 'Alarma: datos viejos'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Medir la edad de los datos
+        id: edad
+        run: |
+          python3 -I - <<'PY' > informe_vigia.txt
+          import json, time, sys
+          LIMITE_H = 48
+          viejos = []
+          for f in ('fund', 'check', 'claims_check', 'core'):
+              ruta = 'data/%s.json' % f
+              try:
+                  asof = json.load(open(ruta))['asof']
+                  h = (time.time() - asof) / 3600
+                  print('- `%s`: %.1f horas' % (ruta, h))
+                  if h > LIMITE_H:
+                      viejos.append(ruta)
+              except Exception as e:
+                  print('- `%s`: no se pudo leer (%s)' % (ruta, e))
+                  viejos.append(ruta)
+          print()
+          print('Limite: %d horas.' % LIMITE_H)
+          if viejos:
+              print('VIEJOS: ' + ', '.join(viejos))
+          PY
+          cat informe_vigia.txt
+          if grep -q '^VIEJOS:' informe_vigia.txt; then echo "viejo=1" >> "$GITHUB_OUTPUT"; else echo "viejo=0" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Avisar si hay datos viejos
+        if: steps.edad.outputs.viejo == '1'
+        run: |
+          abierto=$(gh issue list --state open --search "\"$TITULO\" in:title" --json number --jq '.[0].number')
+          {
+            echo "Los bots no han publicado datos frescos."
+            echo
+            cat informe_vigia.txt
+            echo
+            echo "Revisar las ultimas corridas de **fund** y **app** en la pestana Actions."
+            echo "Corrida del vigia: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > cuerpo.md
+          if [ -n "$abierto" ]; then
+            gh issue comment "$abierto" --body-file cuerpo.md
+          else
+            gh issue create --title "$TITULO" --body-file cuerpo.md
+          fi
+          echo "DATOS VIEJOS: ver informe arriba"; exit 1
+
+      - name: Cerrar la alarma si ya estan frescos
+        if: steps.edad.outputs.viejo == '0'
+        run: |
+          abierto=$(gh issue list --state open --search "\"$TITULO\" in:title" --json number --jq '.[0].number')
+          if [ -n "$abierto" ]; then
+            gh issue close "$abierto" --comment "Datos frescos otra vez:
+          $(cat informe_vigia.txt)"
+          fi
