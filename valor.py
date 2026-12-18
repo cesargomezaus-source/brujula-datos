@@ -15,13 +15,13 @@ def curl(url):
     return subprocess.run(['curl', '-sS', '--max-time', '60', '-A', UA, url], capture_output=True, text=True).stdout
 
 # Empresas a valorar: la cesta, las australianas en cartera y la lista del plan de dilución.
-NORMALES = ['LLY', 'MAR', 'MRK', 'CVX', 'CSX', 'FCX', 'PANW', 'CRWD', 'ABNB', 'KO',
+NORMALES = ['LLY', 'MAR', 'MRK', 'CVX', 'CSX', 'FCX', 'PANW', 'CRWD', 'ABNB', 'KO', 'AMGN',
             'BHP.AX', 'AMC.AX', 'COL.AX', 'WOW.AX', 'AGL.AX', 'ORG.AX', 'TLS.AX', 'WDS.AX', 'GMG.AX', 'SCG.AX', 'CSL.AX', 'WES.AX']
 FINANCIERAS = ['SUN.AX', 'QBE.AX', 'IAG.AX', 'CBA.AX', 'NAB.AX', 'WBC.AX', 'ANZ.AX', 'MQG.AX']
 REIT = {'GMG.AX', 'SCG.AX'}  # su flujo libre mezcla desarrollo inmobiliario: valor menos fiable
-FS = ('annualFreeCashFlow,annualTotalRevenue,annualNetIncome,annualOrdinarySharesNumber,annualTotalDebt,'
+FS = ('annualFreeCashFlow,annualTotalRevenue,annualOperatingRevenue,annualNetIncome,annualOrdinarySharesNumber,annualTotalDebt,'
       'annualCashAndCashEquivalents,annualStockholdersEquity,annualCashDividendsPaid')
-RF = {'USD': 0.043, 'AUD': 0.044}   # bono a 10 años aprox. (revisar cada trimestre)
+RF = {'USD': 0.043, 'AUD': 0.044}   # bono a 10 años; el de EE. UU. se reemplaza cada día por la curva del Tesoro (ver tesoro())
 ERP = 0.05                          # prima de riesgo del mercado accionario
 G_TERM = 0.025                      # crecimiento perpetuo
 BENCH = {'USD': 'SPY', 'AUD': 'A200.AX'}
@@ -96,14 +96,19 @@ def valor_normal(s, D, cur, pcur, price, beta_):
     fcf0 = sum(fcf) / len(fcf) * k              # promedio de 3 años: menos ruido que un solo año
     if fcf0 <= 0: return {'nota': 'flujo libre negativo: el DCF no aplica'}
     debt = (last(D, 'TotalDebt') or [0])[0] * k; cash = (last(D, 'CashAndCashEquivalents') or [0])[0] * k
-    rev = last(D, 'TotalRevenue', 4)
+    # Yahoo deja vacío annualTotalRevenue; los ingresos vienen en annualOperatingRevenue (comprobado el 18 dic 2026)
+    rev = last(D, 'TotalRevenue', 4) or last(D, 'OperatingRevenue', 4)
     g = (rev[-1] / rev[0]) ** (1 / (len(rev) - 1)) - 1 if len(rev) >= 2 and rev[0] and rev[-1] and rev[0] > 0 else 0.05
     g = max(0.0, min(0.20, g))
+    g_fuente = 'ingresos' if len(rev) >= 2 else 'supuesto 5 %'
     r = RF.get(pcur, 0.044) + beta_ * ERP
     v = dcf(fcf0, g, r, sh[0], debt - cash)
     grid = [[round(dcf(fcf0, g + dg, r + dr, sh[0], debt - cash) or 0, 2) for dg in (-0.04, -0.02, 0, 0.02, 0.04)] for dr in (-0.02, -0.01, 0, 0.01, 0.02)]
     ig = reverse_dcf(price, fcf0, r, sh[0], debt - cash)
-    return {'metodo': 'DCF', 'valor': round(v, 2) if v else None, 'g': round(g, 4), 'r': round(r, 4), 'beta': round(beta_, 2),
+    if v is not None and v <= 0:
+        return {'metodo': 'DCF', 'valor': None, 'g': round(g, 4), 'r': round(r, 4), 'beta': round(beta_, 2),
+                'nota': 'la deuda neta pesa más que el flujo de caja descontado: el DCF no aplica'}
+    return {'metodo': 'DCF', 'valor': round(v, 2) if v else None, 'g': round(g, 4), 'g_fuente': g_fuente, 'r': round(r, 4), 'beta': round(beta_, 2),
             'g_implicito': round(ig, 4) if ig is not None else None, 'grid': grid,
             'grid_g': [-0.04, -0.02, 0, 0.02, 0.04], 'grid_r': [-0.02, -0.01, 0, 0.01, 0.02],
             'nota': 'REIT: el flujo libre incluye desarrollo, valor orientativo' if s in REIT else ''}
@@ -124,6 +129,38 @@ def valor_financiera(s, D, cur, pcur, price, beta_):
     return {'metodo': 'ROE (P/VL justificado)', 'valor': round(v, 2) if v else None, 'roe': round(roe, 4), 'vl_accion': round(bvps, 2),
             'r': round(r, 4), 'g': round(g, 4), 'beta': round(beta_, 2), 'dividendos': round(ddm, 2) if ddm else None,
             'nota': 'banco o aseguradora: el DCF no aplica'}
+
+# ---------- curva del Tesoro de EE. UU. (gratis, sin clave) ----------
+PLAZOS = [('1M', 'BC_1MONTH'), ('3M', 'BC_3MONTH'), ('6M', 'BC_6MONTH'), ('1A', 'BC_1YEAR'), ('2A', 'BC_2YEAR'),
+          ('5A', 'BC_5YEAR'), ('10A', 'BC_10YEAR'), ('20A', 'BC_20YEAR'), ('30A', 'BC_30YEAR')]
+
+def tesoro_mes(yyyymm):
+    import re
+    x = curl('https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?data=daily_treasury_yield_curve&field_tdr_date_value_month=' + yyyymm)
+    filas = []
+    for e in x.split('<m:properties>')[1:]:
+        f = re.search(r'NEW_DATE[^>]*>([0-9-]{10})', e)
+        if not f: continue
+        d = {}
+        for k, tag in PLAZOS:
+            m = re.search(r'<d:' + tag + r'[^>]*>([0-9.]+)<', e)
+            if m: d[k] = float(m.group(1))
+        if '10A' in d and '3M' in d: filas.append((f.group(1), d))
+    return sorted(filas)
+
+def tesoro():
+    # Curva oficial diaria (home.treasury.gov). Devuelve la de hoy y la de hace un año, y los dos diferenciales que se vigilan.
+    hoy = datetime.now(timezone.utc)
+    def ym(y, m): return '%04d%02d' % (y, m)
+    filas = tesoro_mes(ym(hoy.year, hoy.month)) or tesoro_mes(ym(hoy.year - (hoy.month == 1), 12 if hoy.month == 1 else hoy.month - 1))
+    if not filas: return None
+    f, d = filas[-1]
+    antes = tesoro_mes(ym(hoy.year - 1, hoy.month))
+    a = [r for r in antes if r[0] <= str(hoy.year - 1) + f[4:]]
+    out = {'fecha': f, 'curva': d, 'fuente': 'Departamento del Tesoro de EE. UU. (Daily Treasury Par Yield Curve)',
+           'd10_2': round(d['10A'] - d['2A'], 2) if '2A' in d else None, 'd10_3m': round(d['10A'] - d['3M'], 2)}
+    if a: out['hace_un_ano'] = {'fecha': a[-1][0], 'curva': a[-1][1]}
+    return out
 
 # ---------- riesgo ----------
 def rets(w):
@@ -191,6 +228,14 @@ def main(flt_p, cart_p, out_p):
     px = lambda s: flt[s]['w'][-1] if s in flt and flt[s].get('w') else None
     res = {'fecha': datetime.now(timezone.utc).strftime('%Y-%m-%d'), 'fuente': 'Yahoo fundamentals-timeseries y precios semanales; fórmulas de astra-bloomberg-terminal (MIT) reescritas',
            'valor': {}, 'riesgo': {}, 'cartera': {}, 'estrategias': []}
+    try:
+        ts = tesoro()
+    except Exception as ex:
+        ts = None; print('AVISO tesoro', ex)
+    if ts:
+        res['tesoro'] = ts
+        RF['USD'] = round(ts['curva']['10A'] / 100, 4)   # tasa libre de riesgo del día para el DCF
+    res['rf'] = dict(RF)
     # 1) valor
     for s in NORMALES + FINANCIERAS:
         pcur = 'AUD' if s.endswith('.AX') else 'USD'
