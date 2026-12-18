@@ -11,6 +11,9 @@ SPX='BRK-B JPM V MA UNH LLY XOM JNJ PG HD KO MRK ABBV CVX BAC ORCL CRM MCD DIS N
 ETF_US='SPY QQQ QQQM VT IWM RSP SCHD JEPI QYLD QQQI SPYI SMH SOXX GLD SLV TLT COPX CPER USO WEAT CORN XLE AINF.AS NANC KRUZ ARKK ARKW JEPQ GPIQ QYLG QQQY'.split()  # NANC/KRUZ: copian lo que declaran congresistas demócratas/republicanos; ARKK/ARKW: fondos de Cathie Wood (estudio 19 nov 2026)
 COMM='FCX SCCO BHP RIO NEM GDX SIL'.split()  # materias primas: cobre, mineras de oro y plata
 ASX='PMGOLD.AX HACK.AX FANG.AX SEMI.AX ETHI.AX QAU.AX IOZ.AX VAS.AX VGS.AX NDQ.AX A200.AX IVV.AX GDX.AX MNRS.AX BHP.AX CBA.AX CSL.AX WES.AX MQG.AX FMG.AX'.split()
+# Acciones ASX del estudio de balanceo australiano (18 dic 2026): antes solo vivían en el artefacto, puestas a mano
+ASX_STK='AGL.AX ALL.AX AMC.AX ANZ.AX APA.AX ASX.AX BXB.AX CAR.AX COH.AX COL.AX CPU.AX EVN.AX GMG.AX IAG.AX JBH.AX LYC.AX MIN.AX MPL.AX NAB.AX NST.AX NXT.AX ORG.AX PLS.AX QAN.AX QBE.AX REA.AX REH.AX RIO.AX RMD.AX S32.AX SCG.AX SGH.AX SHL.AX SOL.AX STO.AX SUN.AX TCL.AX TLS.AX TWE.AX WBC.AX WDS.AX WOW.AX WTC.AX XRO.AX'.split()
+ASX=ASX+['QETH.AX']+ASX_STK
 REIT='VICI O ADC CPT BN OWL'.split()  # inmobiliario (REITs) y gestoras de activos alternativos
 INTL='NVO NU BABA BB'.split()  # grandes extranjeras que cotizan en EE.UU.
 OTRAS='AMC CHPT'.split()  # otras de EE.UU. que sigue la familia
@@ -355,7 +358,7 @@ if len(sys.argv)>2 and sys.argv[1]=='--check':
     print('OK check',len(y),'Yahoo',len(n),'Nasdaq'); sys.exit(0)
 if len(sys.argv)>2 and sys.argv[1]=='--fund':
     # modo GitHub: solo fundamentales, capitalización y analistas -> un JSON pequeño
-    ETF_AX={s for s in ASX if s not in ('BHP.AX','CBA.AX','CSL.AX','WES.AX','MQG.AX','FMG.AX')}
+    ETF_AX={s for s in ASX if s not in ('BHP.AX','CBA.AX','CSL.AX','WES.AX','MQG.AX','FMG.AX') and s not in ASX_STK}
     st=[s for s in UNIV if s not in ETF_US and s not in CRYPTO and s not in ETF_AX and s not in LEV and s not in ('GLD','SLV','GDX','SIL','PMGOLD.AX','VT','IWM','RSP')]
     fd=fundamentals(st+['SPY','QQQ']);cp=caps(st)
     eq=[s for s in st if s not in ('SPY','QQQ')]

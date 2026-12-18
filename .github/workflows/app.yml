@@ -63,10 +63,16 @@ jobs:
           print('core.json %d activos, flt.json %d series' % (len(core['list']), len(flt)))
           PY
 
+      - name: Valor de empresas y Sharpe deflactado (valor.json)
+        # DCF, valor por ROE para bancos y aseguradoras, Sharpe deflactado. Sin datos de la cartera: es privada.
+        continue-on-error: true
+        run: python3 -I valor.py salida/flt.json SIN_CARTERA salida/valor.json
+
       - name: Publicar si cambio
         run: |
           cp salida/core.json data/core.json
           cp salida/flt.json  data/flt.json
+          if [ -s salida/valor.json ]; then cp salida/valor.json data/valor.json; git add data/valor.json; fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/core.json data/flt.json
