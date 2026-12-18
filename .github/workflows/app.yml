@@ -68,11 +68,17 @@ jobs:
         continue-on-error: true
         run: python3 -I valor.py salida/flt.json SIN_CARTERA salida/valor.json
 
+      - name: Cambios de los bancos desde Finviz (ratings.json)
+        # Yahoo los entrega con semanas de retraso; Finviz los muestra al dia. Gratis, sin clave.
+        continue-on-error: true
+        run: python3 -I ratings.py salida/core.json salida/ratings.json
+
       - name: Publicar si cambio
         run: |
           cp salida/core.json data/core.json
           cp salida/flt.json  data/flt.json
           if [ -s salida/valor.json ]; then cp salida/valor.json data/valor.json; git add data/valor.json; fi
+          if [ -s salida/ratings.json ]; then cp salida/ratings.json data/ratings.json; git add data/ratings.json; fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/core.json data/flt.json
